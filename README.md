@@ -31,6 +31,17 @@ Ou, depois da instalação:
 http-tester
 ```
 
+## Gerar executáveis
+
+Execute cada script na plataforma de destino, com Python 3.11 ou superior
+e suporte a `venv` e `pip`. Os scripts instalam as dependências de build
+em ambientes virtuais dentro de `build/`.
+
+| Plataforma | Comando na raiz do projeto | Executável gerado |
+| --- | --- | --- |
+| Linux | `./build.sh` | `dist/http-tester` |
+| Windows | `.\build.bat` | `dist\http-tester.exe` |
+
 ## Uso
 
 1. Clique em **Novo** e configure os valores padrão da requisição.

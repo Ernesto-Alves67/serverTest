@@ -1,0 +1,108 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release (for example, v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-x64
+            archive: http-tester-linux-x64.tar.gz
+          - os: windows-latest
+            platform: windows-x64
+            archive: http-tester-windows-x64.zip
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            build.sh
+            build.bat
+
+      - name: Build Linux executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash build.sh
+
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          python -m venv build\venv-windows || exit /b 1
+          call build.bat
+
+      - name: Package Linux executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: tar -czf dist/http-tester-linux-x64.tar.gz -C dist http-tester
+
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/http-tester.exe -DestinationPath dist/http-tester-windows-x64.zip -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: http-tester-${{ matrix.platform }}
+          path: dist/${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: http-tester-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release and upload artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: HTTP Tester ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/http-tester-linux-x64.tar.gz
+            dist/http-tester-windows-x64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
