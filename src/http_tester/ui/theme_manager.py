@@ -9,13 +9,13 @@ from PySide6.QtWidgets import QApplication
 
 
 class AppTheme(str, Enum):
-    CODEX_DARK = "codex_dark"
+    GRAFITE_DARK = "grafite_dark"
     JETBRAINS_DARK = "jetbrains_dark"
 
     @property
     def display_name(self) -> str:
         return {
-            AppTheme.CODEX_DARK: "Codex escuro",
+            AppTheme.GRAFITE_DARK: "Grafite escuro",
             AppTheme.JETBRAINS_DARK: "JetBrains escuro",
         }[self]
 
@@ -24,7 +24,7 @@ class AppTheme(str, Enum):
         try:
             return cls(str(value))
         except ValueError:
-            return cls.CODEX_DARK
+            return cls.GRAFITE_DARK
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ class _ThemeTokens:
 
 
 _THEMES = {
-    AppTheme.CODEX_DARK: _ThemeTokens(
+    AppTheme.GRAFITE_DARK: _ThemeTokens(
         window="#171717",
         panel="#1F1F1F",
         elevated="#272727",
@@ -127,7 +127,7 @@ class ThemeManager:
     ) -> None:
         self._application = application
         self._settings = settings if settings is not None else QSettings()
-        self._current_theme = AppTheme.CODEX_DARK
+        self._current_theme = AppTheme.GRAFITE_DARK
 
     @property
     def current_theme(self) -> AppTheme:
@@ -135,7 +135,7 @@ class ThemeManager:
 
     def saved_theme(self) -> AppTheme:
         return AppTheme.from_value(
-            self._settings.value(self.SETTINGS_KEY, AppTheme.CODEX_DARK.value)
+            self._settings.value(self.SETTINGS_KEY, AppTheme.GRAFITE_DARK.value)
         )
 
     def apply_saved(self) -> AppTheme:

@@ -17,7 +17,7 @@ class PreferencesWidget(QWidget):
     theme_changed = Signal(object)
 
     _DESCRIPTIONS = {
-        AppTheme.CODEX_DARK: (
+        AppTheme.GRAFITE_DARK: (
             "Interface neutra, com contraste suave e realces azuis discretos."
         ),
         AppTheme.JETBRAINS_DARK: (
