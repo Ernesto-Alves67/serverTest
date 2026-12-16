@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -90,6 +91,20 @@ class MainWindow(QMainWindow):
         tests_page = QWidget()
         tests_root = QVBoxLayout(tests_page)
 
+        file_actions = QHBoxLayout()
+        self.import_tests_button = QPushButton("Importar testes…")
+        self.import_tests_button.setToolTip(
+            "Carrega um arquivo JSON e acrescenta seus testes ao cadastro."
+        )
+        self.export_tests_button = QPushButton("Exportar testes…")
+        self.export_tests_button.setToolTip(
+            "Salva todos os testes cadastrados e a sincronização de início em JSON."
+        )
+        file_actions.addWidget(self.import_tests_button)
+        file_actions.addWidget(self.export_tests_button)
+        file_actions.addStretch()
+        tests_root.addLayout(file_actions)
+
         configuration_splitter = QSplitter(Qt.Orientation.Horizontal)
         configuration_splitter.addWidget(self._build_tests_panel())
         configuration_splitter.addWidget(self._build_editor_panel())
@@ -97,6 +112,20 @@ class MainWindow(QMainWindow):
         configuration_splitter.setStretchFactor(1, 3)
         tests_root.addWidget(configuration_splitter, stretch=3)
 
+        tests_root.addLayout(self._build_execution_controls())
+        tests_root.addWidget(self._build_summary_group())
+        tests_root.addWidget(self._build_results_panel(), stretch=5)
+
+        self.preferences_widget = PreferencesWidget(
+            self._theme_manager.current_theme
+        )
+        self.theme_combo = self.preferences_widget.theme_combo
+        self.main_tabs.addTab(tests_page, "Testes")
+        self.main_tabs.addTab(self.preferences_widget, "Preferências")
+        root.addWidget(self.main_tabs)
+        self.statusBar().showMessage("Pronto")
+
+    def _build_execution_controls(self) -> QHBoxLayout:
         execution_row = QHBoxLayout()
         self.global_sync_check = QCheckBox("Sincronizar início dos testes")
         self.global_sync_check.setToolTip(
@@ -116,19 +145,7 @@ class MainWindow(QMainWindow):
         execution_row.addWidget(self.clear_button)
         execution_row.addWidget(QLabel("Estado geral:"))
         execution_row.addWidget(self.run_state_label)
-        tests_root.addLayout(execution_row)
-
-        tests_root.addWidget(self._build_summary_group())
-        tests_root.addWidget(self._build_results_panel(), stretch=5)
-
-        self.preferences_widget = PreferencesWidget(
-            self._theme_manager.current_theme
-        )
-        self.theme_combo = self.preferences_widget.theme_combo
-        self.main_tabs.addTab(tests_page, "Testes")
-        self.main_tabs.addTab(self.preferences_widget, "Preferências")
-        root.addWidget(self.main_tabs)
-        self.statusBar().showMessage("Pronto")
+        return execution_row
 
     def _build_tests_panel(self) -> QGroupBox:
         group = QGroupBox("Testes configurados")
@@ -390,6 +407,8 @@ class MainWindow(QMainWindow):
         return editor
 
     def _connect_signals(self) -> None:
+        self.import_tests_button.clicked.connect(self._import_tests)
+        self.export_tests_button.clicked.connect(self._export_tests)
         self.new_button.clicked.connect(self._new_definition)
         self.edit_button.clicked.connect(self._edit_definition)
         self.duplicate_button.clicked.connect(self._duplicate_definition)
@@ -519,14 +538,61 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Falha ao carregar testes", str(exc))
         self._refresh_definition_views()
 
+    @Slot()
+    def _import_tests(self) -> None:
+        if self._execution_controller.state is not RunState.IDLE or self._editing:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importar testes de requisições", "", "Arquivos JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            context = self._mw_controller.import_test_file(path)
+        except (TestRepositoryError, ValueError) as exc:
+            QMessageBox.critical(self, "Falha ao importar testes", str(exc))
+            return
+        imported_ids = {definition.id for definition in context.definitions}
+        self.global_sync_check.setChecked(context.synchronize_start)
+        self._refresh_definition_views(
+            selected_id=context.definitions[0].id,
+            checked_ids=self.test_list.checked_ids() | imported_ids,
+        )
+        self.statusBar().showMessage(f"Testes importados: {len(context.definitions)}")
+
+    @Slot()
+    def _export_tests(self) -> None:
+        if self._execution_controller.state is not RunState.IDLE or self._editing:
+            return
+        if not self._mw_controller.definitions:
+            return
+        dialog = QFileDialog(self, "Exportar todos os testes de requisições")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("Arquivos JSON (*.json)")
+        dialog.setDefaultSuffix("json")
+        dialog.selectFile("testes-requisicoes.json")
+        if not dialog.exec():
+            return
+        path = dialog.selectedFiles()[0]
+        try:
+            self._mw_controller.export_test_file(
+                path, synchronize_start=self.global_sync_check.isChecked()
+            )
+        except (TestRepositoryError, ValueError) as exc:
+            QMessageBox.critical(self, "Falha ao exportar testes", str(exc))
+            return
+        self.statusBar().showMessage(f"Arquivo de testes exportado: {path}")
+
     def _refresh_definition_views(
         self,
         *,
         selected_id: str | None = None,
         checked_ids: set[str] | None = None,
     ) -> None:
-        checked_ids = checked_ids if checked_ids is not None else self.test_list.checked_ids()
-        selected_id = selected_id if selected_id is not None else self.test_list.selected_id()
+        if checked_ids is None:
+            checked_ids = self.test_list.checked_ids()
+        if selected_id is None:
+            selected_id = self.test_list.selected_id()
         definitions = self._mw_controller.definitions
         self.test_list.set_definitions(
             definitions, checked_ids=checked_ids, selected_id=selected_id
@@ -642,7 +708,10 @@ class MainWindow(QMainWindow):
         self._editing = False
         self._editing_id = None
         definition = self._selected_definition()
-        self._fill_form(definition) if definition is not None else self._clear_form()
+        if definition is not None:
+            self._fill_form(definition)
+        else:
+            self._clear_form()
         self._refresh_controls()
 
     @Slot(object, object)
@@ -787,32 +856,37 @@ class MainWindow(QMainWindow):
         self._refresh_controls()
 
     def _refresh_controls(self) -> None:
-        idle = self._execution_controller.state is RunState.IDLE
-        selected = self.test_list.selected_id() is not None
-        browsing = idle and not self._editing
-        self.test_list.setEnabled(browsing)
-        self.new_button.setEnabled(browsing)
-        self.edit_button.setEnabled(browsing and selected)
-        self.duplicate_button.setEnabled(browsing and selected)
-        self.delete_button.setEnabled(browsing and selected)
-        self.config_tabs.setEnabled(idle and self._editing)
-        self.save_button.setEnabled(idle and self._editing)
-        self.cancel_edit_button.setEnabled(idle and self._editing)
-        case_selected = self.cases_tree.currentItem() is not None
-        self.add_case_button.setEnabled(idle and self._editing)
-        self.edit_case_button.setEnabled(idle and self._editing and case_selected)
-        self.duplicate_case_button.setEnabled(
-            idle and self._editing and case_selected
+        is_idle = self._execution_controller.state is RunState.IDLE
+        has_selected_test = self.test_list.selected_id() is not None
+        can_browse_tests = is_idle and not self._editing
+        self.import_tests_button.setEnabled(can_browse_tests)
+        self.export_tests_button.setEnabled(
+            can_browse_tests and bool(self._mw_controller.definitions)
         )
-        self.delete_case_button.setEnabled(idle and self._editing and case_selected)
-        self.global_sync_check.setEnabled(browsing)
+        self.test_list.setEnabled(can_browse_tests)
+        self.new_button.setEnabled(can_browse_tests)
+        self.edit_button.setEnabled(can_browse_tests and has_selected_test)
+        self.duplicate_button.setEnabled(can_browse_tests and has_selected_test)
+        self.delete_button.setEnabled(can_browse_tests and has_selected_test)
+
+        can_edit_test = is_idle and self._editing
+        self.config_tabs.setEnabled(can_edit_test)
+        self.save_button.setEnabled(can_edit_test)
+        self.cancel_edit_button.setEnabled(can_edit_test)
+        has_selected_case = self.cases_tree.currentItem() is not None
+        self.add_case_button.setEnabled(can_edit_test)
+        self.edit_case_button.setEnabled(can_edit_test and has_selected_case)
+        self.duplicate_case_button.setEnabled(can_edit_test and has_selected_case)
+        self.delete_case_button.setEnabled(can_edit_test and has_selected_case)
+
+        self.global_sync_check.setEnabled(can_browse_tests)
         self.start_button.setEnabled(
-            browsing and bool(self._mw_controller.definitions)
+            can_browse_tests and bool(self._mw_controller.definitions)
         )
         self.stop_button.setEnabled(
             self._execution_controller.state is RunState.RUNNING
         )
-        self.clear_button.setEnabled(browsing)
+        self.clear_button.setEnabled(can_browse_tests)
 
     @Slot(bool)
     def _run_finished(self, cancelled: bool) -> None:

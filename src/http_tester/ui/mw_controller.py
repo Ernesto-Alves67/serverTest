@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from http_tester.models.request_case import RequestCase
 from http_tester.models.request_config import RequestConfig
@@ -12,6 +15,7 @@ from http_tester.models.test_summary import TestSummary
 from http_tester.repositories.test_repository import (
     JsonTestRepository,
     TestRepositoryError,
+    TestFileContext,
 )
 from http_tester.statistics.statistics_calculator import StatisticsCalculator
 
@@ -92,6 +96,29 @@ class MainWindowController:
         self._persist([item for item in self._definitions if item.id != test_id])
         return definition
 
+    def import_test_file(self, path: Path | str) -> TestFileContext:
+        context = JsonTestRepository(path).load_test_file()
+        used_ids = {definition.id for definition in self._definitions}
+        imported: list[TestDefinition] = []
+        for definition in context.definitions:
+            if definition.id in used_ids:
+                new_id = str(uuid4())
+                while new_id in used_ids:
+                    new_id = str(uuid4())
+                definition = replace(definition, id=new_id)
+            used_ids.add(definition.id)
+            imported.append(definition)
+        self._persist([*self._definitions, *imported])
+        return TestFileContext(imported, context.synchronize_start)
+
+    def export_test_file(
+        self, path: Path | str, *, synchronize_start: bool
+    ) -> None:
+        if not self._definitions:
+            raise ValueError("Cadastre pelo menos um teste antes de exportar.")
+        context = TestFileContext(self.definitions, synchronize_start)
+        JsonTestRepository(path).save_test_file(context)
+
     def begin_execution(self, definitions: Sequence[TestDefinition]) -> None:
         self._planned_by_test = {
             item.id: item.execution.total_planned for item in definitions
@@ -108,25 +135,24 @@ class MainWindowController:
         *,
         test_id: str = "",
     ) -> TestSummary:
-        filtered_results = (
-            [result for result in results if result.test_id == test_id]
-            if test_id
-            else list(results)
-        )
         if test_id:
+            filtered_results = [
+                result for result in results if result.test_id == test_id
+            ]
             planned = self._planned_by_test.get(test_id, 0)
         else:
+            filtered_results = list(results)
             planned_values = tuple(self._planned_by_test.values())
-            planned = (
-                None
-                if any(value is None for value in planned_values)
-                else sum(value for value in planned_values if value is not None)
-            )
-        elapsed_seconds = (
-            perf_counter() - self._started_counter
-            if self._started_counter > 0
-            else 0.0
-        )
+            has_continuous_test = any(value is None for value in planned_values)
+            if has_continuous_test:
+                planned = None
+            else:
+                planned = sum(value for value in planned_values if value is not None)
+
+        elapsed_seconds = 0.0
+        if self._started_counter > 0:
+            elapsed_seconds = perf_counter() - self._started_counter
+
         return StatisticsCalculator.calculate(
             filtered_results,
             planned=planned,

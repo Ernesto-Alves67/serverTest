@@ -1,6 +1,9 @@
 import asyncio
 from datetime import datetime
 
+import pytest
+
+from http_tester.models.request_case import RequestCase
 from http_tester.models.request_config import HttpMethod, RequestConfig
 from http_tester.models.request_result import RequestResult
 from http_tester.models.test_config import TestConfig as ConcurrencyConfig
@@ -13,6 +16,7 @@ class FakeExecutor:
         self.active = 0
         self.maximum_active = 0
         self.starts: list[float] = []
+        self.requests: list[RequestConfig] = []
 
     async def execute(
         self,
@@ -30,6 +34,7 @@ class FakeExecutor:
         self.active += 1
         self.maximum_active = max(self.maximum_active, self.active)
         self.starts.append(loop.time())
+        self.requests.append(request)
         started = datetime.now().astimezone()
         try:
             await asyncio.sleep(self.delay)
@@ -143,5 +148,97 @@ def test_continuous_execution_repeats_at_interval_until_cancelled() -> None:
         assert executor.starts[1] - executor.starts[0] >= 0.045
         assert executor.starts[2] - executor.starts[1] >= 0.045
         assert runner.is_cancel_requested is True
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("simultaneous_start", [False, True])
+def test_repetitions_preserve_case_overrides_and_result_identity(
+    simultaneous_start: bool,
+) -> None:
+    async def scenario() -> None:
+        executor = FakeExecutor()
+        published: list[RequestResult] = []
+        runner = ConcurrentTestRunner(executor=executor, on_result=published.append)
+        cases = [
+            RequestCase.create(name="Padrão"),
+            RequestCase.create(name="Outra rota", url="http://localhost/other"),
+            RequestCase.create(name="Body vazio", body=""),
+        ]
+        config = ConcurrencyConfig(
+            total_requests=3,
+            max_concurrency=2,
+            repetitions=2,
+            simultaneous_start=simultaneous_start,
+        )
+
+        request = RequestConfig(
+            name="Runner",
+            method=HttpMethod.GET,
+            url="http://localhost/test",
+            body="body padrão",
+        )
+        results = await runner.run(
+            request,
+            config,
+            test_id="test-id",
+            test_name="Nome do teste",
+            request_cases=cases,
+        )
+
+        assert [result.sequence for result in results] == list(range(1, 7))
+        assert [result.repetition for result in results] == [1, 1, 1, 2, 2, 2]
+        assert [result.case_id for result in results] == [case.id for case in cases] * 2
+        assert [result.case_name for result in results] == [
+            case.name for case in cases
+        ] * 2
+        assert [result.url for result in results] == [
+            "http://localhost/test",
+            "http://localhost/other",
+            "http://localhost/test",
+        ] * 2
+        assert all(result.test_id == "test-id" for result in results)
+        assert all(result.test_name == "Nome do teste" for result in results)
+        assert [request.body for request in executor.requests] == [
+            "body padrão", "body padrão", "",
+        ] * 2
+        assert sorted(result.sequence for result in published) == list(range(1, 7))
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("simultaneous_start", [False, True])
+def test_cancel_after_first_result_preserves_completed_requests(
+    simultaneous_start: bool,
+) -> None:
+    async def scenario() -> None:
+        published: list[RequestResult] = []
+
+        def cancel_after_result(result: RequestResult) -> None:
+            published.append(result)
+            if result.success:
+                runner.request_cancel()
+
+        executor = FakeExecutor()
+        runner = ConcurrentTestRunner(executor=executor, on_result=cancel_after_result)
+        config = ConcurrencyConfig(
+            total_requests=3,
+            max_concurrency=1,
+            repetitions=2,
+            simultaneous_start=simultaneous_start,
+        )
+
+        results = await asyncio.wait_for(runner.run(request_config(), config), timeout=2)
+
+        assert results[0].success is True
+        assert len(executor.starts) == 1
+        assert published == results
+        if simultaneous_start:
+            # As próximas ondas ainda não foram criadas quando o cancelamento chega.
+            assert len(results) == 1
+        else:
+            assert len(results) == 3
+            assert all(result.cancelled for result in results[1:])
+        assert all(result.repetition == 1 for result in results)
 
     asyncio.run(scenario())

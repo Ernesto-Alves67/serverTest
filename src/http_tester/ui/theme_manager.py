@@ -7,6 +7,8 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from http_tester.ui import icons_rc  # noqa: F401 - registra os recursos Qt embutidos
+
 
 class AppTheme(str, Enum):
     GRAFITE_DARK = "grafite_dark"
@@ -184,6 +186,9 @@ def _build_palette(tokens: _ThemeTokens) -> QPalette:
 
 
 def _build_stylesheet(tokens: _ThemeTokens) -> str:
+    check_icon = "check-light.svg"
+    if QColor(tokens.accent_text).lightness() < 128:
+        check_icon = "check-dark.svg"
     return f"""
 QWidget {{
     color: {tokens.text};
@@ -257,6 +262,28 @@ QSpinBox:read-only {{
 QComboBox::drop-down {{
     border: 0;
     width: 24px;
+}}
+
+QComboBox {{
+    padding-right: 28px;
+}}
+
+QComboBox::down-arrow {{
+    image: url(:/http-tester/icons/arrow-down.svg);
+    width: 14px;
+    height: 14px;
+}}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url(:/http-tester/icons/arrow-up.svg);
+    width: 10px;
+    height: 10px;
+}}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url(:/http-tester/icons/arrow-down.svg);
+    width: 10px;
+    height: 10px;
 }}
 
 QComboBox QAbstractItemView {{
@@ -341,21 +368,34 @@ QCheckBox {{
     background-color: transparent;
 }}
 
-QCheckBox::indicator {{
+QCheckBox::indicator, QAbstractItemView::indicator {{
     width: 15px;
     height: 15px;
     border: 1px solid {tokens.border_strong};
     border-radius: 3px;
     background-color: {tokens.control};
+    image: none;
 }}
 
-QCheckBox::indicator:hover {{
+QCheckBox::indicator:hover, QAbstractItemView::indicator:hover {{
     border-color: {tokens.focus};
 }}
 
-QCheckBox::indicator:checked {{
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {{
     background-color: {tokens.accent};
     border-color: {tokens.accent};
+    image: url(:/http-tester/icons/{check_icon});
+}}
+
+QCheckBox::indicator:disabled, QAbstractItemView::indicator:disabled {{
+    background-color: {tokens.panel};
+    border-color: {tokens.border};
+}}
+
+QCheckBox::indicator:checked:disabled,
+QAbstractItemView::indicator:checked:disabled {{
+    background-color: {tokens.border_strong};
+    image: url(:/http-tester/icons/check-light.svg);
 }}
 
 QTabWidget::pane {{

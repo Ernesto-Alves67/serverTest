@@ -57,12 +57,12 @@ class TestListWidget(QTreeWidget):
         return str(item.data(0, self.ID_ROLE)) if item is not None else None
 
     def checked_ids(self) -> set[str]:
-        return {
-            str(item.data(0, self.ID_ROLE))
-            for index in range(self.topLevelItemCount())
-            if (item := self.topLevelItem(index)).checkState(0)
-            == Qt.CheckState.Checked
-        }
+        checked_ids: set[str] = set()
+        for index in range(self.topLevelItemCount()):
+            item = self.topLevelItem(index)
+            if item.checkState(0) == Qt.CheckState.Checked:
+                checked_ids.add(str(item.data(0, self.ID_ROLE)))
+        return checked_ids
 
     def select_id(self, test_id: str) -> None:
         item = self._find_item(test_id)

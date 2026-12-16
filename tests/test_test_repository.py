@@ -1,10 +1,16 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from http_tester.models.request_config import HttpMethod, RequestConfig
 from http_tester.models.test_config import TestConfig as ConcurrencyConfig
 from http_tester.models.test_definition import TestDefinition as Definition
-from http_tester.repositories.test_repository import JsonTestRepository
+from http_tester.repositories.test_repository import (
+    JsonTestRepository,
+    TestFileContext as FileContext,
+    TestRepositoryError as RepositoryError,
+)
 
 
 def definition(name: str = "Gravar arquivo") -> Definition:
@@ -84,3 +90,82 @@ def test_legacy_definition_is_migrated_to_one_case_per_request(
     assert [case.id for case in first_load.cases] == [
         case.id for case in second_load.cases
     ]
+    assert JsonTestRepository(path).load_test_file().definitions == [first_load]
+
+
+def test_portable_file_preserves_full_request_and_execution_context(tmp_path: Path) -> None:
+    original = definition()
+    repository = JsonTestRepository(tmp_path / "requests.json")
+
+    repository.save_test_file(FileContext([original], synchronize_start=True))
+    restored = repository.load_test_file()
+
+    assert restored.definitions == [original]
+    assert restored.synchronize_start is True
+    payload = json.loads(repository.path.read_text(encoding="utf-8"))
+    assert set(payload) == {"format", "version", "context", "tests"}
+    assert payload["format"] == "http-tester-tests"
+    assert payload["version"] == 1
+    assert payload["context"] == {"synchronize_start": True}
+    assert payload["tests"] == [original.to_dict()]
+
+
+def test_import_accepts_existing_local_catalog_and_utf8_bom(tmp_path: Path) -> None:
+    repository = JsonTestRepository(tmp_path / "tests.json")
+    original = definition()
+    repository.save_all([original])
+    repository.path.write_text(
+        repository.path.read_text(encoding="utf-8"), encoding="utf-8-sig"
+    )
+
+    context = repository.load_test_file()
+
+    assert context.definitions == [original]
+    assert context.synchronize_start is False
+
+
+@pytest.mark.parametrize("payload", [
+    [],
+    {"appearance": {"theme": "grafite_dark"}},
+    {"tests": []},
+    {"tests": "invalid"},
+    {"tests": [None]},
+    {"tests": [{"cases": [None]}]},
+    {"format": "other", "tests": [{}]},
+    {"format": "http-tester-tests", "version": 2, "tests": [{}]},
+    {"version": True, "tests": [{}]},
+    {"context": [], "tests": [{}]},
+    {"context": {"synchronize_start": "false"}, "tests": [{}]},
+])
+def test_import_rejects_invalid_structure(tmp_path: Path, payload: object) -> None:
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RepositoryError, match="Não foi possível importar"):
+        JsonTestRepository(path).load_test_file()
+
+
+@pytest.mark.parametrize("duplicate_cases", [False, True])
+def test_import_rejects_ambiguous_identifiers(
+    tmp_path: Path, duplicate_cases: bool,
+) -> None:
+    original = definition().to_dict()
+    if duplicate_cases:
+        original["cases"][1]["id"] = original["cases"][0]["id"]
+        tests = [original]
+    else:
+        tests = [original, original]
+    path = tmp_path / "ambiguous.json"
+    path.write_text(json.dumps({"tests": tests}), encoding="utf-8")
+
+    with pytest.raises(RepositoryError, match="repetidos"):
+        JsonTestRepository(path).load_test_file()
+
+
+def test_import_reports_missing_and_malformed_files(tmp_path: Path) -> None:
+    path = tmp_path / "missing.json"
+    with pytest.raises(RepositoryError):
+        JsonTestRepository(path).load_test_file()
+    path.write_text("{invalid json", encoding="utf-8")
+    with pytest.raises(RepositoryError):
+        JsonTestRepository(path).load_test_file()

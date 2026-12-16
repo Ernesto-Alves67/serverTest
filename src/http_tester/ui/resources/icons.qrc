@@ -1,0 +1,8 @@
+<RCC>
+  <qresource prefix="/http-tester/icons">
+    <file>arrow-down.svg</file>
+    <file>arrow-up.svg</file>
+    <file>check-dark.svg</file>
+    <file>check-light.svg</file>
+  </qresource>
+</RCC>

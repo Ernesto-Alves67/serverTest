@@ -104,27 +104,20 @@ class ConcurrentTestRunner:
                         break
                     first_sequence = (repetition - 1) * test.total_requests + 1
                     if test.simultaneous_start:
-                        repetition_results = await self._run_simultaneous_repetition(
-                            client,
-                            request,
-                            test,
-                            repetition,
-                            first_sequence,
-                            test_id,
-                            test_name,
-                            cases,
-                        )
+                        run_repetition = self._run_simultaneous_repetition
                     else:
-                        repetition_results = await self._run_regular_repetition(
-                            client,
-                            request,
-                            test,
-                            repetition,
-                            first_sequence,
-                            test_id,
-                            test_name,
-                            cases,
-                        )
+                        run_repetition = self._run_regular_repetition
+
+                    repetition_results = await run_repetition(
+                        client,
+                        request,
+                        test,
+                        repetition,
+                        first_sequence,
+                        test_id,
+                        test_name,
+                        cases,
+                    )
                     results.extend(repetition_results)
                     if self.is_cancel_requested:
                         break
@@ -157,7 +150,7 @@ class ConcurrentTestRunner:
         semaphore = asyncio.Semaphore(test.max_concurrency)
         pacer = _StartPacer(test.interval_ms / 1000)
 
-        async def guarded(
+        async def execute_with_concurrency_limit(
             sequence: int,
             request_case: RequestCase | None,
         ) -> RequestResult:
@@ -199,7 +192,9 @@ class ConcurrentTestRunner:
             return result
 
         tasks = [
-            asyncio.create_task(guarded(first_sequence + offset, request_case))
+            asyncio.create_task(
+                execute_with_concurrency_limit(first_sequence + offset, request_case)
+            )
             for offset, request_case in enumerate(cases)
         ]
         return await self._collect_tasks(tasks)
@@ -223,67 +218,17 @@ class ConcurrentTestRunner:
                 test.max_concurrency,
                 test.total_requests - wave_start,
             )
-            gate = asyncio.Event()
-            ready_lock = asyncio.Lock()
-            ready_count = 0
-
             wave_cases = cases[wave_start : wave_start + wave_size]
-
-            async def synchronized(
-                sequence: int,
-                request_case: RequestCase | None,
-            ) -> RequestResult:
-                nonlocal ready_count
-                scheduled_at = datetime.now().astimezone()
-                scheduled_counter = perf_counter()
-                effective_request = (
-                    request_case.materialize(request)
-                    if request_case is not None
-                    else request
-                )
-                try:
-                    async with ready_lock:
-                        ready_count += 1
-                        if ready_count == wave_size:
-                            gate.set()
-                    await gate.wait()
-                    if self.is_cancel_requested:
-                        raise asyncio.CancelledError
-                    result = await self._executor.execute(
-                        client,
-                        effective_request,
-                        sequence=sequence,
-                        repetition=repetition,
-                        test_id=test_id,
-                        test_name=test_name or request.name,
-                        case_id=request_case.id if request_case is not None else "",
-                        case_name=request_case.name if request_case is not None else "",
-                    )
-                except asyncio.CancelledError:
-                    result = self._cancelled_result(
-                        effective_request,
-                        sequence,
-                        repetition,
-                        scheduled_at,
-                        scheduled_counter,
-                        test_id,
-                        test_name or request.name,
-                        request_case.id if request_case is not None else "",
-                        request_case.name if request_case is not None else "",
-                    )
-                self._publish(result)
-                return result
-
-            tasks = [
-                asyncio.create_task(
-                    synchronized(
-                        first_sequence + wave_start + offset,
-                        request_case,
-                    )
-                )
-                for offset, request_case in enumerate(wave_cases)
-            ]
-            results.extend(await self._collect_tasks(tasks))
+            wave_results = await self._run_simultaneous_wave(
+                client,
+                request,
+                repetition,
+                first_sequence + wave_start,
+                test_id,
+                test_name,
+                wave_cases,
+            )
+            results.extend(wave_results)
 
             if (
                 test.interval_ms > 0
@@ -293,6 +238,72 @@ class ConcurrentTestRunner:
                 await self._wait_or_cancel(test.interval_ms / 1000)
 
         return results
+
+    async def _run_simultaneous_wave(
+        self,
+        client: httpx.AsyncClient,
+        request: RequestConfig,
+        repetition: int,
+        first_sequence: int,
+        test_id: str,
+        test_name: str,
+        cases: tuple[RequestCase | None, ...],
+    ) -> list[RequestResult]:
+        gate = asyncio.Event()
+        ready_lock = asyncio.Lock()
+        ready_count = 0
+        wave_size = len(cases)
+
+        async def execute_after_wave_start(
+            sequence: int,
+            request_case: RequestCase | None,
+        ) -> RequestResult:
+            nonlocal ready_count
+            scheduled_at = datetime.now().astimezone()
+            scheduled_counter = perf_counter()
+            effective_request = (
+                request_case.materialize(request) if request_case is not None else request
+            )
+            try:
+                async with ready_lock:
+                    ready_count += 1
+                    if ready_count == wave_size:
+                        gate.set()
+                await gate.wait()
+                if self.is_cancel_requested:
+                    raise asyncio.CancelledError
+                result = await self._executor.execute(
+                    client,
+                    effective_request,
+                    sequence=sequence,
+                    repetition=repetition,
+                    test_id=test_id,
+                    test_name=test_name or request.name,
+                    case_id=request_case.id if request_case is not None else "",
+                    case_name=request_case.name if request_case is not None else "",
+                )
+            except asyncio.CancelledError:
+                result = self._cancelled_result(
+                    effective_request,
+                    sequence,
+                    repetition,
+                    scheduled_at,
+                    scheduled_counter,
+                    test_id,
+                    test_name or request.name,
+                    request_case.id if request_case is not None else "",
+                    request_case.name if request_case is not None else "",
+                )
+            self._publish(result)
+            return result
+
+        tasks = [
+            asyncio.create_task(
+                execute_after_wave_start(first_sequence + offset, request_case)
+            )
+            for offset, request_case in enumerate(cases)
+        ]
+        return await self._collect_tasks(tasks)
 
     async def _collect_tasks(
         self,
