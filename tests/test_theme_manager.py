@@ -53,6 +53,7 @@ def test_indicator_images_are_available_outside_the_project_directory(
 
     manager.apply(theme, persist=False)
 
+    assert not QPixmap(":/http-tester/icons/app.svg").isNull()
     for icon_name in ("arrow-down", "arrow-up", "check-dark", "check-light"):
         icon = QPixmap(f":/http-tester/icons/{icon_name}.svg")
         assert not icon.isNull()

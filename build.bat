@@ -16,6 +16,7 @@ if errorlevel 1 (
 "%BUILD_PYTHON%" -m pip install . "PyInstaller>=6.12,<7" || goto :failed
 "%BUILD_PYTHON%" -m PyInstaller ^
     --noconfirm --onefile --windowed --name http-tester ^
+    --icon "%CD%\assets\http-tester.ico" ^
     --distpath dist --workpath build\windows --specpath build\windows ^
     src\http_tester\__main__.py || goto :failed
 

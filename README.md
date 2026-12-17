@@ -413,7 +413,64 @@ Execute o script na plataforma de destino, com Python 3.11 ou superior,
 | Windows | `.\build.bat` | `dist\http-tester.exe` |
 
 O [workflow de release](.github/workflows/release.yml) empacota Linux x64 e
-Windows x64 ao receber uma tag `v*` ou uma execução manual com tag existente.
+Windows x64 ao receber uma tag `v*` ou uma execução manual.
+
+### Ícone do aplicativo
+
+O ícone representa um servidor com duas setas paralelas, em azul e grafite.
+O SVG original e os formatos de distribuição ficam em [assets](assets/):
+
+- `http-tester.ico`: múltiplas resoluções de 16 a 256 pixels, embutidas no `.exe`
+  pelo build Windows.
+- `http-tester.png`: imagem de 512 pixels para a integração com o Linux.
+- `http-tester.icns`: recurso disponível para um futuro empacotamento macOS;
+  o workflow atual continua gerando somente Windows e Linux.
+- `http-tester.desktop`: entrada do menu de aplicativos Linux.
+
+A janela usa o SVG embutido nos recursos Qt. Para regenerar os arquivos após
+alterar o desenho, execute `python scripts/generate_icons.py` com o ambiente
+virtual ativado e depois regenere `icons_rc.py` conforme descrito anteriormente.
+
+O arquivo Linux `.tar.gz` inclui o executável, o PNG e a entrada `.desktop`.
+Após extrair o pacote, a instalação por usuário pode ser feita assim:
+
+```bash
+install -Dm755 http-tester "$HOME/.local/bin/http-tester"
+install -Dm644 http-tester.png "$HOME/.local/share/icons/hicolor/512x512/apps/http-tester.png"
+install -Dm644 http-tester.desktop "$HOME/.local/share/applications/http-tester.desktop"
+```
+
+A entrada de menu usa `Exec=http-tester`, portanto `~/.local/bin` precisa estar
+no `PATH` da sessão gráfica. O PNG e o arquivo `.desktop` fornecem o ícone para
+o menu do sistema; o executável ELF isolado não possui um ícone de arquivo
+padronizado equivalente ao recurso de um `.exe` Windows.
+
+### Criação automática da próxima tag
+
+Em **Actions → Build and publish release → Run workflow**:
+
+1. Selecione a branch com o código que deseja publicar.
+2. Deixe o campo **tag** vazio para gerar automaticamente a próxima versão patch.
+3. Execute o workflow. Os builds Windows e Linux usam o mesmo commit selecionado.
+4. Após ambos os builds concluírem, o workflow cria a tag e publica os artefatos
+   na release.
+
+A seleção considera a maior versão numérica entre as tags estáveis `vX.Y.Z`,
+ignorando pré-releases e outros nomes. Por exemplo, `v1.1.1` gera `v1.1.2`, e
+`v1.1.9` gera `v1.1.10`. Sem tags estáveis, a primeira tag usa a versão declarada
+em `pyproject.toml`. O incremento não cria commits de alteração desse arquivo.
+
+Para republicar uma versão existente, informe sua tag no campo **tag**. O
+workflow usa o commit dessa tag e não a incrementa. Um push de tag continua
+publicando a versão informada. Tags existentes nunca são forçadas para outro
+commit; execuções de release são serializadas para evitar que dois builds
+automáticos selecionem a mesma próxima versão.
+
+A criação usa o `GITHUB_TOKEN` com permissão `contents: write` somente no job de
+publicação. A tag criada por esse token não dispara outro workflow por push;
+o próprio job publica a release após criar a tag.
+Esse comportamento do token é descrito na
+[documentação de disparo de workflows do GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
 ## Licença
 

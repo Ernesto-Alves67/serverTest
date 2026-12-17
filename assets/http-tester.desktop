@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Testador de Concorrência HTTP
+Comment=Testes de requisições HTTP concorrentes
+Exec=http-tester
+Icon=http-tester
+Terminal=false
+Categories=Development;Utility;

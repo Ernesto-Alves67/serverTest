@@ -7,20 +7,45 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to release (for example, v0.1.0)'
-        required: true
+        description: 'Tag existente para republicar; deixe vazio para gerar a próxima versão patch'
+        required: false
+        default: ''
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: http-tester-release
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Select release version and commit
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - name: Checkout workflow source and all tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Determine release version
+        id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: python scripts/release_version.py prepare
+
   build:
     name: Build ${{ matrix.platform }}
+    needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -34,10 +59,10 @@ jobs:
             archive: http-tester-windows-x64.zip
 
     steps:
-      - name: Checkout release tag
+      - name: Checkout selected release commit
         uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.prepare.outputs.commit }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -65,7 +90,14 @@ jobs:
       - name: Package Linux executable
         if: runner.os == 'Linux'
         shell: bash
-        run: tar -czf dist/http-tester-linux-x64.tar.gz -C dist http-tester
+        run: |
+          files=(http-tester)
+          for asset in http-tester.png http-tester.desktop; do
+            if [[ -f "dist/$asset" ]]; then
+              files+=("$asset")
+            fi
+          done
+          tar -czf dist/http-tester-linux-x64.tar.gz -C dist "${files[@]}"
 
       - name: Package Windows executable
         if: runner.os == 'Windows'
@@ -81,12 +113,22 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
+      - name: Checkout workflow source for tag creation
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -94,11 +136,18 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Create release tag after successful builds
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: python scripts/release_version.py publish-tag
+
       - name: Create GitHub Release and upload artifacts
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: HTTP Tester ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ needs.prepare.outputs.commit }}
+          name: HTTP Tester ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

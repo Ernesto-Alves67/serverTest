@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/http-tester/icons">
+    <file alias="app.svg">../../../../assets/http-tester.svg</file>
     <file>arrow-down.svg</file>
     <file>arrow-up.svg</file>
     <file>check-dark.svg</file>
